@@ -1266,5 +1266,187 @@ loadProgress();
  dress();
  if(typeof render==='function')render();
 })();
-</script></body>
+</script><!--tbu-tts v1--><style>
+.lv-bar{flex-wrap:wrap}
+.tts{display:flex;align-items:center;gap:6px;margin-left:auto}
+.tts button{font:700 15px/1 var(--font-display);letter-spacing:.03em;color:var(--ink);background:var(--pencil);border:1px solid var(--pencil);padding:9px 12px 8px;border-radius:2px;cursor:pointer;min-height:36px}
+.tts button.tts-sec{color:var(--cyan);background:none;border-color:var(--line)}
+.tts button.tts-sec:hover{border-color:var(--cyan)}
+.tts button:focus-visible{outline:2px solid var(--chalk);outline-offset:2px}
+.tts [hidden]{display:none}
+.lv.tts-live .lv-meta{display:none}
+.lv.tts-live .tts-r{cursor:pointer}
+.lv-body .tts-now{background:rgba(246,198,26,.13);box-shadow:-10px 0 0 rgba(246,198,26,.13),-13px 0 0 var(--pencil);border-radius:1px}
+@media (max-width:420px){.tts button{padding:9px 9px 8px;font-size:14px}}
+</style><script>
+(function(){
+  var S = window.speechSynthesis;
+  if(!S || typeof SpeechSynthesisUtterance === 'undefined') return;
+  var RATES = [0.8, 1, 1.25, 1.5, 1.75], RKEY = 'tbu-tts-rate';
+  var rate = 1;
+  try{ var sv = parseFloat(localStorage.getItem(RKEY)); if(RATES.indexOf(sv) >= 0) rate = sv; }catch(e){}
+  var voice = null;
+  function pickVoice(){
+    var v = S.getVoices() || [];
+    var en = v.filter(function(x){ return /^en([-_]|$)/i.test(x.lang); });
+    if(!en.length){ voice = null; return; }
+    var us = en.filter(function(x){ return /en[-_]US/i.test(x.lang); });
+    var pool = us.length ? us : en;
+    var good = pool.filter(function(x){ return /(enhanced|premium|natural|neural|siri|google us english|samantha|ava|allison)/i.test(x.name); });
+    voice = good[0] || pool.filter(function(x){ return x.default; })[0] || pool[0];
+  }
+  pickVoice();
+  if(S.addEventListener) S.addEventListener('voiceschanged', pickVoice);
+
+  var lv = null, ui = null, blocks = [], bi = 0, chunks = [], ci = 0, state = 'idle', cur = null, token = 0;
+
+  function clean(t){
+    return t.replace(/\s+/g, ' ')
+      .replace(/(\d[\d,.]*%?\)?) x (\(?\$?\d)/g, '$1 times $2')
+      .replace(/(\d[\d,.]*%?\)?) \/ (\(?\$?\d)/g, '$1 divided by $2')
+      .replace(/(\d[\d,.]*%?\)?) - (\(?\$?\d)/g, '$1 minus $2')
+      .replace(/(\d[\d,.]*%?\)?) \+ (\(?\$?\d)/g, '$1 plus $2')
+      .replace(/ = /g, ' equals ')
+      .replace(/[·•]/g, ', ')
+      .replace(/[←→]/g, ' ')
+      .trim();
+  }
+  function textOf(el){
+    var c = el.cloneNode(true);
+    c.querySelectorAll('ul,ol,table,pre,figure,svg,button').forEach(function(n){ n.remove(); });
+    return clean(c.textContent || '');
+  }
+  function collect(){
+    var body = lv.querySelector('.lv-body'), out = [];
+    if(!body) return out;
+    body.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,summary').forEach(function(el){
+      if(el.closest('table,figure,pre,svg,.lv-check,.lv-foot') || el.classList.contains('lv-code')) return;
+      var d = el.closest('details');
+      if(d && !d.open && el.tagName !== 'SUMMARY') return;
+      if(el.querySelector('p,blockquote')) return;
+      var t = textOf(el);
+      if(!t) return;
+      if(/^H\d$/.test(el.tagName) && !/[.!?:]$/.test(t)) t += '.';
+      el.classList.add('tts-r');
+      out.push({el: el, text: t});
+    });
+    return out;
+  }
+  function split(t){
+    var parts = [], re = /[.!?]["')\]]*\s+(?=["'(\[]?[A-Z0-9$])/g, last = 0, m;
+    while((m = re.exec(t))){ parts.push(t.slice(last, m.index + m[0].length).trim()); last = m.index + m[0].length; }
+    if(last < t.length) parts.push(t.slice(last).trim());
+    var out = [], buf = '';
+    parts.forEach(function(p){
+      if(buf && (buf.length + p.length) > 220){ out.push(buf); buf = p; }
+      else buf = buf ? buf + ' ' + p : p;
+    });
+    if(buf) out.push(buf);
+    return out;
+  }
+  function mark(i){
+    blocks.forEach(function(b){ b.el.classList.remove('tts-now'); });
+    if(i == null || !blocks[i]) return;
+    var el = blocks[i].el;
+    el.classList.add('tts-now');
+    var r = el.getBoundingClientRect(), h = window.innerHeight || 600;
+    if(r.top < 70 || r.bottom > h - 40){
+      try{ el.scrollIntoView({block: 'center', behavior: 'smooth'}); }catch(e){ el.scrollIntoView(); }
+    }
+  }
+  function sync(){
+    if(!ui) return;
+    var live = state !== 'idle';
+    ui.play.textContent = state === 'playing' ? 'Pause' : state === 'paused' ? 'Resume' : 'Listen';
+    ui.play.setAttribute('aria-label', state === 'playing' ? 'Pause reading' : state === 'paused' ? 'Resume reading' : 'Read this lesson aloud');
+    ui.stop.hidden = !live;
+    ui.rate.hidden = !live;
+    ui.rate.textContent = rate + 'x';
+    if(lv) lv.classList.toggle('tts-live', live);
+  }
+  function speakChunk(){
+    if(state !== 'playing') return;
+    if(ci >= chunks.length){ bi++; ci = 0; startBlock(); return; }
+    var my = ++token, u = new SpeechSynthesisUtterance(chunks[ci]);
+    u.rate = rate; u.lang = voice ? voice.lang : 'en-US';
+    if(voice) u.voice = voice;
+    u.onend = function(){ if(my !== token || state !== 'playing') return; ci++; speakChunk(); };
+    u.onerror = function(ev){
+      if(my !== token || state !== 'playing') return;
+      if(ev && (ev.error === 'interrupted' || ev.error === 'canceled')) return;
+      ci++; speakChunk();
+    };
+    cur = u;
+    S.speak(u);
+  }
+  function startBlock(){
+    if(bi >= blocks.length){ stop(); return; }
+    chunks = split(blocks[bi].text);
+    if(ci >= chunks.length) ci = 0;
+    mark(bi);
+    speakChunk();
+  }
+  function play(from){
+    token++; S.cancel();
+    if(!blocks.length || state === 'idle') blocks = collect();
+    if(!blocks.length) return;
+    if(from != null){ bi = from; ci = 0; }
+    state = 'playing'; sync();
+    setTimeout(startBlock, 60);
+  }
+  function pause(){ token++; state = 'paused'; S.cancel(); sync(); }
+  function stop(){
+    token++; S.cancel(); state = 'idle'; bi = 0; ci = 0; chunks = [];
+    mark(null); sync();
+  }
+  function firstVisible(){
+    for(var i = 0; i < blocks.length; i++){
+      var r = blocks[i].el.getBoundingClientRect();
+      if(r.bottom > 70) return i;
+    }
+    return 0;
+  }
+  function attach(el){
+    var bar = el.querySelector('.lv-bar');
+    if(!bar || bar.querySelector('.tts')) return;
+    lv = el; state = 'idle'; blocks = []; bi = 0; ci = 0;
+    var box = document.createElement('div');
+    box.className = 'tts';
+    box.innerHTML = '<button type="button" class="tts-play">Listen</button><button type="button" class="tts-sec tts-rate" aria-label="Reading speed" hidden></button><button type="button" class="tts-sec tts-stop" hidden>Stop</button>';
+    var meta = bar.querySelector('.lv-meta');
+    bar.insertBefore(box, meta || null);
+    ui = {play: box.querySelector('.tts-play'), rate: box.querySelector('.tts-rate'), stop: box.querySelector('.tts-stop')};
+    ui.play.onclick = function(){
+      if(state === 'playing') pause();
+      else if(state === 'paused') play();
+      else { blocks = collect(); play(firstVisible()); }
+    };
+    ui.stop.onclick = stop;
+    ui.rate.onclick = function(){
+      rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+      try{ localStorage.setItem(RKEY, String(rate)); }catch(e){}
+      sync();
+      if(state === 'playing') play();
+    };
+    el.addEventListener('click', function(e){
+      if(state === 'idle') return;
+      if(e.target.closest('button,a,summary,.tts,.lv-check,.lv-foot,table,figure')) return;
+      var b = e.target.closest('.tts-r');
+      if(!b) return;
+      for(var i = 0; i < blocks.length; i++){ if(blocks[i].el === b){ play(i); break; } }
+    });
+    sync();
+  }
+  function detach(){ token++; try{ S.cancel(); }catch(e){} lv = null; ui = null; blocks = []; state = 'idle'; }
+  new MutationObserver(function(muts){
+    muts.forEach(function(m){
+      m.addedNodes.forEach(function(n){ if(n.nodeType === 1 && n.classList.contains('lv')) attach(n); });
+      m.removedNodes.forEach(function(n){ if(n === lv) detach(); });
+    });
+  }).observe(document.body, {childList: true});
+  var open = document.querySelector('body > .lv'); if(open) attach(open);
+  window.addEventListener('pagehide', function(){ try{ S.cancel(); }catch(e){} });
+})();
+</script><!--/tbu-tts-->
+</body>
 </html>
