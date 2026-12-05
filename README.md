@@ -45,6 +45,7 @@ Self-study course library, built as static web apps. Open the root page for the 
 - **Mechatronics & Robotics** — `courses/mechatronics-degree/`
 - **Product Design & Manufacturing** — `courses/productdesign-degree/`
 - **Swift & Apple Platform Development** — `courses/swift-degree/`
+- **Cybersecurity & Ethical Hacking** — `courses/cybersecurity-degree/`
 
 ### Language, History & Writing
 - **English, Literature & Composition** — `courses/english-degree/`
