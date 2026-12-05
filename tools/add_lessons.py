@@ -26,7 +26,7 @@ for f in sorted(glob.glob(d+'/*.md')):
     if 'study aid' not in src: p.append('no caution')
     if re.search('[\u2013\u2014]|&nbsp;',src): p.append('dash/nbsp')
     if '**' in re.sub(r'<pre>.*?</pre>','',h,flags=re.S): p.append('stray **')
-    bold=' || '.join(re.findall(r'<strong>(.*?)</strong>',h)).lower()
+    import html as _h; bold=_h.unescape(' || '.join(re.findall(r'<strong>(.*?)</strong>',h))).lower()
     for t in concepts.get(code,[]):
         if t.lower() not in bold: p.append('term not bold: '+t)
     if code not in concepts: p.append('unknown code')
